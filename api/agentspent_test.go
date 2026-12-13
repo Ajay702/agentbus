@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/staysup/agentbus/event"
+	"github.com/staysup/agentbus/policy"
 	"github.com/staysup/agentbus/run"
 )
 
@@ -87,11 +88,16 @@ func TestAgentsSaySpent(t *testing.T) {
 	}
 }
 
-// spent sums every session, so an agent turn's token, whose reach holds only
-// some workspaces, gets the saved agents without it, as GET /api/v0/sessions
-// leaves out what its reach does not hold. The owner's token still gets it.
+// spent sums every session, so a caller gets it only when its reach holds
+// every workspace, as GET /api/v0/sessions leaves out what a reach does not
+// hold: a Direct turn's token and the person's key get it, a Copy or Sandbox
+// turn's token gets the saved agents without it.
 func TestAgentsSpentIsTheWholeRecordsReaders(t *testing.T) {
-	grants := map[string]run.Grant{"abr_turn": {Session: "s_mine", Turn: "t_0000000000000001", Root: "s_mine"}}
+	grants := map[string]run.Grant{
+		"abr_direct":  {Session: "s_mine", Turn: "t_0000000000000001", Root: "s_mine", Policy: policy.Of(policy.Direct)},
+		"abr_copy":    {Session: "s_mine", Turn: "t_0000000000000002", Root: "s_mine", Policy: policy.Of(policy.Copy)},
+		"abr_sandbox": {Session: "s_mine", Turn: "t_0000000000000003", Root: "s_mine", Policy: policy.Of(policy.Sandbox)},
+	}
 	e, _ := rulesEnv(t, grants)
 	withAgents(t, e)
 	ag := saveAgent(t, e, "POST", "/api/v0/agents", `{"name":"Elsewhere","harness":"claude","access":"subscription","mode":"copy"}`)
@@ -108,16 +114,20 @@ func TestAgentsSpentIsTheWholeRecordsReaders(t *testing.T) {
 		}
 	}
 	for _, path := range []string{"/api/v0/agents", "/api/v0/agents/" + string(ag.ID)} {
-		code, out := callAs(t, e, "abr_turn", "GET", path, "")
-		if code != http.StatusOK || !strings.Contains(out, string(ag.ID)) {
-			t.Fatalf("GET %s as a turn: %d %s, want the agent", path, code, out)
-		}
-		if strings.Contains(out, `"spent"`) {
-			t.Errorf("GET %s as a turn carries spent from a session outside its reach: %s", path, out)
-		}
-		code, out = callAs(t, e, token, "GET", path, "")
-		if code != http.StatusOK || !strings.Contains(out, `"cost_usd":0.75`) {
-			t.Errorf("GET %s as the owner: %d %s, want spent of $0.75", path, code, out)
+		for _, c := range []struct {
+			tok   string
+			spent bool
+		}{{token, true}, {"abr_direct", true}, {"abr_copy", false}, {"abr_sandbox", false}} {
+			code, out := callAs(t, e, c.tok, "GET", path, "")
+			if code != http.StatusOK || !strings.Contains(out, string(ag.ID)) {
+				t.Fatalf("GET %s as %s: %d %s, want the agent", path, c.tok, code, out)
+			}
+			if got := strings.Contains(out, `"cost_usd":0.75`); got != c.spent {
+				t.Errorf("GET %s as %s: spent of $0.75 %v, want %v: %s", path, c.tok, got, c.spent, out)
+			}
+			if !c.spent && strings.Contains(out, `"spent"`) {
+				t.Errorf("GET %s as %s carries spent from a session outside its reach: %s", path, c.tok, out)
+			}
 		}
 	}
 }

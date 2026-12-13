@@ -75,6 +75,9 @@ type fold struct {
 	// agents is what each saved agent spent, by the agent its events name
 	// (agentspent.go).
 	agents map[string]*agentFold
+	// untied: the sessions with a call stored before 0.6.14 that no turn's
+	// start can be found for (agentspent.go, legacyCallsSQL).
+	untied map[string]bool
 }
 
 // atSeq is a value and the seq of the event it came from; seq 0 is none.
@@ -152,7 +155,7 @@ type sessionFold struct {
 
 func newFold(hi int64) *fold {
 	return &fold{hi: hi, sessions: map[string]*sessionFold{}, sandbox: map[string]atSeq[string]{}, dropped: map[string]bool{},
-		agents: map[string]*agentFold{}}
+		agents: map[string]*agentFold{}, untied: map[string]bool{}}
 }
 
 func (f *fold) session(id string) *sessionFold {
